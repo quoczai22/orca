@@ -7887,7 +7887,8 @@
               "usage": {
                 "section": {
                   "135d51c19f": "Limit {{value0}}",
-                  "apiKeyBalanceUnavailable": "Balance is not included in this usage response."
+                  "apiKeyBalanceUnavailable": "Balance is not included in this usage response.",
+                  "tokensLeft": "{{value0}} tokens left"
                 }
               }
             }

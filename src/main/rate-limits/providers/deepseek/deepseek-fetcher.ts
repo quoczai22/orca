@@ -9,6 +9,7 @@ import type {
 import { readFetchResponseJsonWithinLimit } from '#shared/network/fetch-response-body'
 import { getMainHttpClient } from '../../../network/http-client'
 import { parseUsageRetryAfterMs } from '../usage-retry-after'
+import { parseDeepSeekTokenQuota, readDeepSeekUsageUrl } from './deepseek-token-quota'
 
 export const DEEPSEEK_BALANCE_URL = 'https://api.deepseek.com/user/balance'
 const DEEPSEEK_REQUEST_TIMEOUT_MS = 15_000
@@ -98,6 +99,12 @@ export function deepSeekBalanceFailure(
   }
 }
 
+function toPrepaidReading(
+  prepaidBalance: PrepaidAccountBalance | null
+): Pick<ProviderRateLimits, 'monthly' | 'prepaidBalance'> | null {
+  return prepaidBalance ? { monthly: null, prepaidBalance } : null
+}
+
 export async function fetchDeepSeekUsage(
   apiKey: string | null,
   credentialSource: 'saved' | 'env' | null,
@@ -109,9 +116,10 @@ export async function fetchDeepSeekUsage(
   const meta = { credentialSource: credentialSource === 'env' ? 'env' : 'api-key' }
   const timeout = AbortSignal.timeout(DEEPSEEK_REQUEST_TIMEOUT_MS)
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const tokenQuotaUrl = readDeepSeekUsageUrl()
   let response: Response
   try {
-    response = await getMainHttpClient().fetch(DEEPSEEK_BALANCE_URL, {
+    response = await getMainHttpClient().fetch(tokenQuotaUrl ?? DEEPSEEK_BALANCE_URL, {
       method: 'GET',
       headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
       redirect: 'error',
@@ -156,8 +164,10 @@ export async function fetchDeepSeekUsage(
       response,
       DEEPSEEK_MAX_RESPONSE_BYTES
     )
-    const prepaidBalance = parseDeepSeekBalancePayload(raw)
-    if (!prepaidBalance) {
+    const reading = tokenQuotaUrl
+      ? parseDeepSeekTokenQuota(raw)
+      : toPrepaidReading(parseDeepSeekBalancePayload(raw))
+    if (!reading) {
       return deepSeekBalanceFailure(
         'DeepSeek returned an invalid balance payload',
         'parse',
@@ -169,8 +179,7 @@ export async function fetchDeepSeekUsage(
       provider: 'deepseek',
       session: null,
       weekly: null,
-      monthly: null,
-      prepaidBalance,
+      ...reading,
       updatedAt: Date.now(),
       error: null,
       status: 'ok',
