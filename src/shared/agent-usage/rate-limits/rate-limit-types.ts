@@ -31,6 +31,8 @@ type CreditExtraUsageBalance = ExtraUsageBalanceBase & {
   unit: 'credits'
   balance: number
   unlimited: boolean
+  /** Set when the balance counts something other than credits. */
+  quantity?: 'tokens'
 }
 
 // Discriminate currency/credit balances so consumers cannot invent inappropriate currency or spend-limit fields.

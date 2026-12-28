@@ -52,6 +52,13 @@ export function renderUncappedBalanceLine(
       return t('auto.components.status.bar.tooltip.56c0d70577', 'Unlimited')
     }
     const count = roundCreditCount(balance.balance)
+    if (balance.quantity === 'tokens') {
+      return t(
+        'auto.components.status.bar.provider.extra.usage.section.tokensLeft',
+        '{{value0}} tokens left',
+        { value0: formatCreditCount(count) }
+      )
+    }
     return t('auto.components.status.bar.tooltip.87b5bda4d3', '{{value0}} credits available', {
       count,
       defaultValue_one: '{{value0}} credit available',

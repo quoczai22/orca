@@ -21,6 +21,13 @@ export function formatCompactExtraUsage(
       return t('auto.components.status.bar.StatusBar.4025a6f62f', 'Unlimited')
     }
     const count = roundCreditCount(balance.balance)
+    if (balance.quantity === 'tokens') {
+      return t(
+        'auto.components.status.bar.provider.extra.usage.section.tokensLeft',
+        '{{value0}} tokens left',
+        { value0: formatCreditCount(count) }
+      )
+    }
     return t('auto.components.status.bar.StatusBar.a95969101f', '{{value0}} credits', {
       count,
       defaultValue_one: '{{value0}} credit',
