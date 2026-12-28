@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { Animated as ScrollAnimated, Pressable, Text, View } from 'react-native'
 import Animated, { FadeIn } from 'react-native-reanimated'
 import { ProviderBalanceRows } from '../../accounts/usage/ProviderBalanceRows'
+import { ProviderTokenBalanceRow } from '../../accounts/usage/ProviderTokenBalanceRow'
 import { UsageStatusNote } from '../../accounts/usage/UsageStatusNote'
 import { hasRenderableUsage } from '../../accounts/usage/usage-selectors'
 import { resolveUsageWindowRows } from '../../accounts/usage/usage-window-rows'
@@ -344,6 +345,7 @@ function UsageCard(props: {
             reducedMotion={props.reducedMotion}
           />
         ))}
+        <ProviderTokenBalanceRow limits={card.limits} />
         {windows.length === 0 && card.limits?.prepaidBalance ? (
           <ProviderBalanceRows balance={card.limits.prepaidBalance} />
         ) : null}

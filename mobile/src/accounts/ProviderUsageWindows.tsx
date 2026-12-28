@@ -1,5 +1,6 @@
 import { View } from 'react-native'
 import { ProviderBalanceRows } from './usage/ProviderBalanceRows'
+import { ProviderTokenBalanceRow } from './usage/ProviderTokenBalanceRow'
 import { UsageBar } from './usage/UsageBar'
 import { getUsageBarState, getWindowResetLabel } from './usage/usage-selectors'
 import { resolveUsageWindowRows } from './usage/usage-window-rows'
@@ -47,6 +48,7 @@ export function ProviderUsageWindows({
           />
         )
       })}
+      <ProviderTokenBalanceRow limits={limits} />
     </View>
   )
 }
