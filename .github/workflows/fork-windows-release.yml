@@ -1,0 +1,122 @@
+name: Fork Windows release
+
+# Rebuilds the newest upstream stable tag with this fork's changes and publishes it
+# here, where the fork's own updater looks. Manual run: Actions tab, "Run workflow".
+on:
+  schedule:
+    - cron: '0 18 * * *' # 01:00 in Vietnam
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-windows-release
+  cancel-in-progress: false
+
+env:
+  # Upstream commit this fork's changes are based on; the patch is everything after it.
+  PATCH_BASE: 3f61c0e1e6fa57510b1a96bebcd55c2440ee83d1
+
+jobs:
+  check:
+    if: github.repository == 'quoczai22/orca'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
+    steps:
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api repos/stablyai/orca/releases/latest --jq .tag_name)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Already released $tag"
+            tag=''
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: needs.check.outputs.tag != ''
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      JOBS: max
+      NODE_OPTIONS: --max-old-space-size=4096
+      TrackFileAccess: 'false'
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - name: Configure git
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v6
+
+      - name: Apply the fork changes onto the upstream tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "$PATCH_BASE"
+          git diff --binary "$PATCH_BASE" HEAD -- . ':(exclude).github' > "$RUNNER_TEMP/fork.patch"
+          git fetch -q --depth=1 https://github.com/stablyai/orca.git "refs/tags/$TAG"
+          git checkout -q -f FETCH_HEAD
+          git apply --3way --whitespace=nowarn "$RUNNER_TEMP/fork.patch"
+          VERSION="${TAG#v}" node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+
+      - uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - id: setup-node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts || pnpm install --frozen-lockfile --ignore-scripts
+          if [ -d node_modules/bun ]; then pnpm rebuild bun; fi
+          pnpm run --if-present build:packages
+
+      - uses: ./.github/actions/prepare-native-runtime
+        with:
+          native-runtime: electron
+          node-version: ${{ steps.setup-node.outputs.node-version }}
+          persist-native-cache: 'false'
+
+      - uses: ./.github/actions/install-mobile-dependencies
+
+      - uses: ./.github/actions/build-bun-aot-runtime-asset
+
+      - name: Build app
+        shell: bash
+        run: pnpm build:release
+
+      - name: Package installer
+        shell: bash
+        env:
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+          ORCA_BUNDLED_BUN_AOT_RUNTIME: .build/bun-aot-runtime/orca-runtime-win32-x64.exe
+          ORCA_REQUIRE_BUNDLED_BUN_AOT_RUNTIME: '1'
+        run: |
+          set -euo pipefail
+          node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=electron
+          pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/orca-windows-setup.exe dist/orca-windows-setup.exe.blockmap dist/latest.yml \
+            --repo "$GITHUB_REPOSITORY" --latest --title "$TAG (fork)" \
+            --notes "Upstream $TAG with the DeepSeek token balance. Unsigned build."
