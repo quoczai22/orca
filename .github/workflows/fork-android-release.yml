@@ -1,0 +1,120 @@
+name: Fork Android release
+
+# Rebuilds the newest upstream Android release with this fork's mobile changes and publishes
+# the APK here (Obtainium on the phone watches this repo). Manual run: Actions tab, "Run workflow".
+on:
+  schedule:
+    - cron: '30 19 * * *' # 02:30 in Vietnam
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-android-release
+  cancel-in-progress: false
+
+env:
+  # Upstream commit this fork's changes are based on; the patch is everything after it.
+  PATCH_BASE: 3f61c0e1e6fa57510b1a96bebcd55c2440ee83d1
+  # The APK already on the phone. A build signed with another key could not update it.
+  INSTALLED_APK_RELEASE: token-balance-apk-1
+
+jobs:
+  build:
+    if: github.repository == 'quoczai22/orca'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Find a new upstream Android release
+        id: latest
+        run: |
+          set -euo pipefail
+          tag="$(gh api 'repos/stablyai/orca/releases?per_page=100' \
+            --jq '.[] | select(.draft | not) | .tag_name | select(startswith("android-v"))' \
+            | sort -V | tail -1)"
+          [[ "$tag" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${tag#android-v}"
+          code="$(gh release view "$tag" --repo stablyai/orca --json assets --jq '.assets[].name' \
+            | sed -n "s/^orca-mobile-android-sourcemaps-${version}-\([0-9]*\)\.zip$/\1/p")"
+          [[ "$code" =~ ^[0-9]+$ ]]
+          if gh release view "$tag-fork" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Already released $tag-fork"
+            exit 0
+          fi
+          { echo "tag=$tag"; echo "version=$version"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+        if: steps.latest.outputs.tag
+
+      - name: Apply the fork changes onto the upstream tag
+        if: steps.latest.outputs.tag
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+          VERSION: ${{ steps.latest.outputs.version }}
+          CODE: ${{ steps.latest.outputs.code }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "$PATCH_BASE"
+          git diff --binary "$PATCH_BASE" HEAD -- mobile > "$RUNNER_TEMP/fork.patch"
+          git fetch -q --depth=1 https://github.com/stablyai/orca.git "refs/tags/$TAG"
+          git checkout -q -f FETCH_HEAD
+          git apply --3way --whitespace=nowarn "$RUNNER_TEMP/fork.patch"
+          node -e "const fs=require('fs');const f='mobile/app.json';const c=JSON.parse(fs.readFileSync(f));c.expo.version=process.env.VERSION;c.expo.android.versionCode=Number(process.env.CODE);fs.writeFileSync(f,JSON.stringify(c,null,2)+'\n')"
+
+      - uses: actions/setup-node@v6
+        if: steps.latest.outputs.tag
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: pnpm/setup@v2
+        if: steps.latest.outputs.tag
+        with:
+          install: false
+
+      - uses: actions/setup-java@v5
+        if: steps.latest.outputs.tag
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build APK
+        if: steps.latest.outputs.tag
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          npx expo prebuild --platform android --no-install
+          cd android
+          ./gradlew assembleRelease --parallel -PreactNativeArchitectures=arm64-v8a \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+      - name: Check the signature matches the installed app
+        if: steps.latest.outputs.tag
+        run: |
+          set -euo pipefail
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          digest() { "$apksigner" verify --print-certs "$1" | grep -m1 'certificate SHA-256' | awk '{print $NF}'; }
+          gh release download "$INSTALLED_APK_RELEASE" --repo "$GITHUB_REPOSITORY" \
+            --pattern '*.apk' --output "$RUNNER_TEMP/installed.apk"
+          old="$(digest "$RUNNER_TEMP/installed.apk")"
+          new="$(digest mobile/android/app/build/outputs/apk/release/app-release.apk)"
+          echo "installed=$old built=$new"
+          [ -n "$old" ] && [ "$old" = "$new" ]
+
+      - name: Publish release
+        if: steps.latest.outputs.tag
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+          VERSION: ${{ steps.latest.outputs.version }}
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/orca-fork-$VERSION-arm64.apk"
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "$apk"
+          # Never "latest": the desktop updater reads that from this repo.
+          gh release create "$TAG-fork" "$apk" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+            --title "Orca Android $VERSION (fork)" \
+            --notes "Upstream $TAG with the DeepSeek token balance. arm64, signed with the public debug key."
