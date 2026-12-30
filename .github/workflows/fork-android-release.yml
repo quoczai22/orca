@@ -40,8 +40,8 @@ jobs:
           code="$(gh release view "$tag" --repo stablyai/orca --json assets --jq '.assets[].name' \
             | sed -n "s/^orca-mobile-android-sourcemaps-${version}-\([0-9]*\)\.zip$/\1/p")"
           [[ "$code" =~ ^[0-9]+$ ]]
-          if gh release view "$tag-fork" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Already released $tag-fork"
+          if gh release view "fork-$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Already released fork-$tag"
             exit 0
           fi
           { echo "tag=$tag"; echo "version=$version"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
@@ -115,6 +115,6 @@ jobs:
           apk="$RUNNER_TEMP/orca-fork-$VERSION-arm64.apk"
           cp mobile/android/app/build/outputs/apk/release/app-release.apk "$apk"
           # Never "latest": the desktop updater reads that from this repo.
-          gh release create "$TAG-fork" "$apk" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+          gh release create "fork-$TAG" "$apk" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
             --title "Orca Android $VERSION (fork)" \
             --notes "Upstream $TAG with the DeepSeek token balance. arm64, signed with the public debug key."
