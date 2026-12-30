@@ -1,0 +1,69 @@
+name: Fork server build
+
+# Builds the server-only Linux x64 tarball for an upstream tag with this fork's changes.
+# Manual only; the result is a workflow artifact, not a release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream desktop tag to build
+        default: v1.4.327
+
+permissions:
+  contents: read
+
+env:
+  # Upstream commit this fork's changes are based on; the patch is everything after it.
+  PATCH_BASE: 3f61c0e1e6fa57510b1a96bebcd55c2440ee83d1
+
+jobs:
+  package:
+    if: github.repository == 'quoczai22/orca'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      TARGET: linux-x64-glibc
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Apply the fork changes onto the upstream tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch -q --depth=1 origin "$PATCH_BASE"
+          git diff --binary "$PATCH_BASE" HEAD -- src > "$RUNNER_TEMP/fork.patch"
+          git fetch -q --depth=1 https://github.com/stablyai/orca.git "refs/tags/$TAG"
+          git checkout -q -f FETCH_HEAD
+          git apply --3way --whitespace=nowarn "$RUNNER_TEMP/fork.patch"
+          VERSION="${TAG#v}" node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+
+      - uses: ./.github/actions/install-node-dependencies
+
+      - name: Ensure Rust toolchain
+        run: |
+          set -euo pipefail
+          (cd native && rustup toolchain install && rustup target add "$(uname -m)-unknown-linux-musl") || true
+
+      - uses: ./.github/actions/build-mobile-web-bundle
+
+      - name: Build the server slot and pack it
+        run: |
+          set -euo pipefail
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/prebuilds/build-orcad-prebuilds.mjs --slot="$TARGET"
+          ORCA_ORCAD_STANDALONE_BUN=0 pnpm build:orcad-template --targets "$TARGET"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" node config/scripts/orcad-distribution/server-artifact/pack-orcad-server-artifact.mjs \
+            --template out/orcad-template --target "$TARGET" --expected-runtime node --out-dir out/orca-server
+
+      - name: Start and pair on the runner
+        run: node config/scripts/orcad-distribution/server-artifact/smoke-orcad-server-artifact.mjs --archive out/orca-server/orca-server-linux-x64.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: orca-server-linux-x64
+          path: |
+            out/orca-server/orca-server-linux-x64.tar.gz
+            out/orca-server/orca-server-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
